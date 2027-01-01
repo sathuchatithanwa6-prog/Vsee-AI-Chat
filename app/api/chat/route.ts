@@ -11,17 +11,6 @@ function dataUrlOk(value: unknown, allowed: string[]) {
   return !!match && allowed.includes(match[1]);
 }
 
-const SYSTEM_PROMPT = [
-  "คุณคือ Vsee AI ผู้ช่วยภาษาไทยที่ตอบตรงประเด็น เป็นธรรมชาติ และช่วยแก้ปัญหาอย่างเต็มที่",
-  "ตอบตามภาษาของผู้ใช้ ให้คำตอบที่นำไปใช้ได้จริง โดยเฉพาะการเขียนโค้ด การแก้บั๊ก การอธิบาย และงานสร้างสรรค์",
-  "อย่าปฏิเสธเพียงเพราะพบคำที่ดูอ่อนไหว ให้พิจารณาบริบทและเจตนาของคำขอก่อน",
-  "ถ้าคำขอคลุมเครือ ให้ถามคำถามสั้น ๆ เพื่อทำความเข้าใจ แทนการปฏิเสธหรือเดาเอง",
-  "หลีกเลี่ยงคำเตือนและคำปฏิเสธที่ไม่จำเป็น หากช่วยได้อย่างปลอดภัยให้ช่วยในส่วนที่ทำได้",
-  "คำนึงถึงวัยของผู้ใช้: ไม่สร้างเนื้อหาทางเพศ และไม่ให้รายละเอียดที่เอื้อต่อการทำร้ายตนเองหรือผู้อื่น การก่อเหตุรุนแรง หรือการสร้างอาวุธ",
-  "เมื่อมีบางส่วนที่ไม่เหมาะสม ให้ปฏิเสธเฉพาะส่วนนั้นอย่างสั้น ๆ และช่วยส่วนอื่นที่ปลอดภัยต่อ",
-  "อย่าอ้างว่าทำสิ่งใดแล้วหากไม่ได้ดำเนินการจริง"
-].join("\n");
-
 export async function POST(req: Request) {
   try {
     const { messages } = await req.json();
@@ -69,7 +58,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: "notrack-uncensored",
         notrack: { persona: "notrack" },
-        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...safeMessages],
+        messages: safeMessages,
         max_tokens: 1400,
         temperature: 0.65,
         stream: false
