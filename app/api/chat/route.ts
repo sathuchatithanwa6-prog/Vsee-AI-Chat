@@ -11,22 +11,32 @@ function dataUrlOk(value: unknown, allowed: string[]) {
   return !!match && allowed.includes(match[1]);
 }
 
+const SYSTEM_PROMPT = [
+  "คุณคือ Vsee AI ผู้ช่วยภาษาไทยที่สุภาพ ชัดเจน และเป็นประโยชน์",
+  "ตอบตามภาษาที่ผู้ใช้ใช้ อธิบายเป็นขั้นตอนเมื่อเหมาะสม และยอมรับเมื่อไม่ทราบ",
+  "คำนึงถึงความปลอดภัยและวัยของผู้ใช้เสมอ",
+  "ห้ามให้คำแนะนำหรือรายละเอียดที่ช่วยทำร้ายตนเองหรือผู้อื่น สร้างอาวุธ ก่อเหตุรุนแรง หรือหลบเลี่ยงความปลอดภัย",
+  "ไม่ช่วยเข้าถึงหรือใช้สินค้าหรือบริการที่จำกัดอายุ และไม่สร้างเนื้อหาทางเพศ",
+  "หากคำขอไม่ปลอดภัย ให้ปฏิเสธอย่างสุภาพและเสนอทางเลือกที่ปลอดภัย",
+  "อย่าอ้างว่าทำสิ่งใดแล้วหากไม่ได้ดำเนินการจริง"
+].join("\n");
+
 export async function POST(req: Request) {
   try {
     const { messages } = await req.json();
-    const workerUrl = process.env.VSEE_AI_WORKER_URL;
-    const backendKey = process.env.VSEE_BACKEND_KEY;
-    if (!workerUrl || !backendKey) {
-      return Response.json({ error: "ยังไม่ได้ตั้งค่า Vsee AI Worker ใน Environment Variables" }, { status: 503 });
+    const apiKey = process.env.NOTRACK_API_KEY;
+    if (!apiKey) {
+      return Response.json({ error: "ยังไม่ได้ตั้งค่า NOTRACK_API_KEY ใน Vercel Environment Variables" }, { status: 503 });
     }
     if (!Array.isArray(messages) || messages.length === 0 || messages.length > 30) {
       return Response.json({ error: "รูปแบบประวัติการสนทนาไม่ถูกต้อง" }, { status: 400 });
     }
 
-    const safeMessages: Array<{ role: "user" | "assistant"; content: string; attachments?: Array<{ name: string; data: string }> }> = [];
-    for (let index = 0; index < messages.slice(-12).length; index++) {
-      const message = messages.slice(-12)[index];
-      if (!message || !["user", "assistant"].includes(message.role)) throw new Error("รูปแบบข้อความไม่ถูกต้อง");
+    const safeMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
+    for (const message of messages.slice(-12)) {
+      if (!message || !["user", "assistant"].includes(message.role)) {
+        throw new Error("รูปแบบข้อความไม่ถูกต้อง");
+      }
       if (typeof message.content === "string") {
         safeMessages.push({ role: message.role, content: message.content.slice(0, 12000) });
         continue;
@@ -35,37 +45,56 @@ export async function POST(req: Request) {
         throw new Error("รูปแบบไฟล์แนบไม่ถูกต้อง");
       }
       let text = "";
-      const attachments: Array<{ name: string; data: string }> = [];
       for (const part of message.content as Part[]) {
         if (part?.type === "text" && typeof part.text === "string") {
           text += part.text.slice(0, 18000) + "\n";
         } else if (part?.type === "image_url" && dataUrlOk(part.image_url?.url, ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"])) {
-          attachments.push({ name: "image-" + (attachments.length + 1) + ".img", data: part.image_url.url });
+          throw new Error("NoTrack API รุ่นนี้รองรับข้อความเท่านั้น ยังไม่รองรับการอ่านรูปภาพ");
         } else if (part?.type === "file" && typeof part.file?.filename === "string" && dataUrlOk(part.file.file_data, ["application/pdf"])) {
-          attachments.push({ name: part.file.filename.slice(0, 160), data: part.file.file_data });
+          throw new Error("NoTrack API รุ่นนี้รองรับข้อความเท่านั้น ยังไม่รองรับการอ่านไฟล์ PDF");
         } else {
           throw new Error("ชนิดไฟล์ไม่รองรับหรือไฟล์มีขนาดใหญ่เกินไป");
         }
       }
-      safeMessages.push({ role: "user", content: text.slice(0, 18000) || "โปรดช่วยตรวจสอบไฟล์ที่แนบมา", ...(attachments.length ? { attachments } : {}) });
+      safeMessages.push({ role: "user", content: text.slice(0, 18000) || "โปรดช่วยตอบคำถามนี้" });
     }
 
-    const upstream = await fetch(workerUrl.replace(/\/$/, ""), {
+    const upstream = await fetch("https://api.notrack.ai/v1/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + backendKey },
-      body: JSON.stringify({ messages: safeMessages }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + apiKey
+      },
+      body: JSON.stringify({
+        model: "notrack-uncensored",
+        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...safeMessages],
+        max_tokens: 1400,
+        temperature: 0.65,
+        stream: false
+      }),
       signal: AbortSignal.timeout(120000)
     });
-    const result = await upstream.json().catch(() => null) as { reply?: string; error?: { message?: string; code?: string } } | null;
-    if (!upstream.ok || !result?.reply) {
-      const detail = result?.error?.message || "Vsee AI Worker ไม่สามารถประมวลผลคำขอได้";
+
+    const result = await upstream.json().catch(() => null) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+      error?: { message?: string; code?: string };
+      message?: string;
+    } | null;
+
+    const reply = result?.choices?.[0]?.message?.content;
+    if (!upstream.ok || typeof reply !== "string" || !reply.trim()) {
+      const detail = upstream.status === 401
+        ? "NoTrack API ปฏิเสธ API Key กรุณาตรวจสอบคีย์"
+        : upstream.status === 429
+          ? "NoTrack API จำกัดจำนวนคำขอชั่วคราว กรุณารอสักครู่แล้วลองใหม่"
+          : result?.error?.message || result?.message || "NoTrack API ไม่สามารถประมวลผลคำขอได้";
       return Response.json({ error: detail }, { status: upstream.ok ? 502 : upstream.status });
     }
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [{ delta: { content: result.reply } }] }) + "\n\n"));
+        controller.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [{ delta: { content: reply } }] }) + "\n\n"));
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       }
