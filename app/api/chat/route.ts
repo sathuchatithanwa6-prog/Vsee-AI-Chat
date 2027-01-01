@@ -4,7 +4,7 @@ type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { u
 type ChatMessage = { role: "user" | "assistant"; content: string | Part[] };
 
 function validDataUrl(value: unknown, allowed: string[]) {
-  if (typeof value !== "string" || value.length > 7_500_000) return false;
+  if (typeof value !== "string" || value.length > 4_200_000) return false;
   const match = value.match(/^data:([^;,]+);base64,[A-Za-z0-9+/=]+$/);
   return !!match && allowed.includes(match[1]);
 }
